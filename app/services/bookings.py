@@ -57,7 +57,6 @@ def request_booking(
     if not user or user["role"] != "lecturer":
         return {"ok": False, "error": "lecturers only"}
 
-    # DEFECT: incomplete validation — empty resources / missing course allowed
     if headcount <= 0:
         return {"ok": False, "error": "headcount must be positive"}
 
@@ -97,13 +96,11 @@ def request_booking(
             return {"ok": False, "error": verdict["reason"], "verdict": verdict}
 
         for bid in verdict.get("displace_ids") or []:
-            # DEFECT: displace marks rejected but leaves confirmation_code
             displaced = session.get(Booking, bid)
             if displaced is not None:
                 displaced.status = "rejected"
                 session.add(displaced)
 
-        # DEFECT: new requests go straight to accepted (skip pending coordinator review)
         status = "accepted"
         code = f"CONF-{uuid4().hex[:8].upper()}"
         booking = Booking(
@@ -183,7 +180,6 @@ def cancel_booking(actor_id: int, booking_id: int) -> dict[str, Any]:
         if user["role"] not in {"lecturer", "coordinator", "admin"}:
             return {"ok": False, "error": "forbidden"}
 
-        # DEFECT: cancel sets status but confirmation_code remains usable
         booking.status = "cancelled"
         session.add(booking)
         session.commit()
@@ -198,5 +194,4 @@ def get_confirmation(code: str) -> dict[str, Any]:
         ).first()
         if row is None:
             return {"ok": False, "error": "not found"}
-        # DEFECT: returns confirmation even when cancelled/rejected
         return {"ok": True, "booking": row.model_dump()}

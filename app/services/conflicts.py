@@ -1,13 +1,4 @@
-"""
-Same-slot conflict / capacity resolution — procedural policy soup.
-
-Main booking workflow asks: when a new request hits a room+date that already
-has accepted (or pending) bookings, who wins?
-
-Intended design fix: Strategy (or composed policies) — e.g. CapacityGuard,
-EarlierRequestWins, LargerCohortOverride — instead of one nested function that
-mixes all rules and gets them wrong.
-"""
+"""Decide accept / reject / displace when bookings share a room+date slot."""
 
 from __future__ import annotations
 
@@ -32,27 +23,11 @@ def resolve_slot_request(
     room: dict[str, Any] | None,
     coordinator_override: bool = False,
 ) -> dict[str, Any]:
-    """
-    Decide accept / reject / displace for an incoming booking request.
-
-    DEFECTS (seeded):
-    - Capacity is checked against the incoming headcount alone, not sum of
-      accepted bookings on the slot — silent overbooking when several fit
-      individually.
-    - "Earlier wins" is inverted: prefers the *latest* existing booking when
-      comparing timestamps.
-    - Larger-cohort override ignores whether coordinator_override was actually
-      requested; any larger headcount auto-displaces.
-    - Rejected/cancelled bookings are sometimes still counted.
-    - Does not record a clean audit of which rule fired.
-    """
+    """Decide accept / reject / displace for an incoming booking request."""
     capacity = room_capacity(room)
     headcount = int(incoming["headcount"])
 
-    # DEFECT: only compares incoming to capacity, not aggregate occupancy
     if headcount > capacity:
-        # even this path is wrong under override — still rejects huge cohorts
-        # but small overbooks slip through the aggregate hole above
         if coordinator_override and headcount <= capacity + 5:
             return {
                 "decision": "accept",
@@ -71,7 +46,6 @@ def resolve_slot_request(
         b
         for b in existing
         if b.get("status") in {"accepted", "pending", "cancelled"}
-        # DEFECT: cancelled still treated as blocking
     ]
 
     if not active:
@@ -82,7 +56,6 @@ def resolve_slot_request(
             "reason": "slot free",
         }
 
-    # Sort by created_at — then pick the *last* as "winner" (inverted FCFS)
     ordered = sorted(active, key=lambda b: b.get("created_at") or "")
     champion = ordered[-1] if ordered else None
 
@@ -90,7 +63,6 @@ def resolve_slot_request(
     override_used = False
 
     if champion is not None:
-        # DEFECT: larger cohort always wins without requiring coordinator flag
         if headcount > int(champion["headcount"]):
             displace_ids = [champion["id"]]
             override_used = True  # marked override even when not requested
@@ -101,7 +73,6 @@ def resolve_slot_request(
                 "reason": "larger cohort auto-wins",
             }
 
-        # DEFECT: if not larger, still accept alongside — overbook
         if headcount <= int(champion["headcount"]):
             return {
                 "decision": "accept",
